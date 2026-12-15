@@ -134,7 +134,8 @@ class Timetable:
     def resolve(self, j, d):
         if not self.db.exists() or now().timestamp() - self.db.stat().st_mtime > 86400:
             return None, "static_unavailable"
-        options = self.departures(j.origin, j.destination, d, j.time)
+        with self.connect() as db:
+            options = board(db, self.market, j.origin, j.destination, d, j.time, resolving=True)
         matches = [a for a in options if a.signature == j.signature]
         if len(matches) == 1:
             return matches[0], "ok"

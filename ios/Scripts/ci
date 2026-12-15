@@ -57,10 +57,12 @@ print("Testing on",runtime,device["name"],file=sys.stderr)
 print(device["udid"])'
 }
 build_simulator() {
-  local scheme="$1" id
+  local scheme="$1" id only_active=YES
+  # The downloadable apps need an Apple silicon slice even when built on Intel.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then only_active=NO; fi
   id=$(simulator_id)
   xcodebuild -project RailNudge.xcodeproj -scheme "$scheme" -configuration Debug \
-    -derivedDataPath build -destination "id=$id" CODE_SIGNING_ALLOWED=NO build
+    -derivedDataPath build -destination "id=$id" ONLY_ACTIVE_ARCH="$only_active" CODE_SIGNING_ALLOWED=NO build
 }
 launch_simulator() {
   local scheme="$1" bundle="$2" id developer hub
@@ -80,7 +82,7 @@ launch_simulator() {
 }
 verify_packages() (
   set -e
-  local id staging
+  local id staging executable
   id=$(simulator_id)
   staging=$(mktemp -d "${TMPDIR:-/tmp}/Peachline.XXXXXXXX")
   trap 'rm -rf "$staging"' EXIT
@@ -90,6 +92,8 @@ verify_packages() (
   xcrun simctl bootstatus "$id" -b
   for app in "$staging"/*.app; do
     bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+    executable=$(plutil -extract CFBundleExecutable raw "$app/Info.plist")
+    xcrun lipo "$app/$executable" -verify_arch arm64
     xcrun simctl install "$id" "$app"
     xcrun simctl launch --terminate-running-process "$id" "$bundle"
   done
@@ -111,17 +115,26 @@ capture_lab() {
   fi
   xcrun simctl terminate "$id" com.railnudge.lab
 }
+test_build() {
+  xcodebuild -project RailNudge.xcodeproj -scheme RailNudge -destination "id=$1" \
+    -derivedDataPath build/Tests -parallel-testing-enabled NO "${@:2}"
+}
 test_bundle() {
   id=$(simulator_id)
   bundle="$1"
-  if [[ "$bundle" == RailNudgeTests && -d /Applications/Xcode_26.2.app/Contents/Developer ]] && xcrun simctl list devices available -j | grep iOS-26-2 >/dev/null; then
+  if [[ "${2:-test}" == test && "$bundle" == RailNudgeTests && -d /Applications/Xcode_26.2.app/Contents/Developer ]] && xcrun simctl list devices available -j | grep iOS-26-2 >/dev/null; then
     export DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer
     xcodebuild -version
   fi
   run=$(mktemp -d "${TMPDIR:-/tmp}/RailNudge.XXXXXXXX")
   result="$run/$bundle.xcresult"
-  trap 'if test -d "$result"; then mkdir -p Screens; xcrun xcresulttool export attachments --path "$result" --output-path "Screens/$bundle" || true; fi' EXIT
-  xcodebuild -project RailNudge.xcodeproj -scheme RailNudge -destination "id=$id" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 300 -only-testing:"$bundle" -resultBundlePath "$result" test
+  trap 'if test -d "$result"; then
+    mkdir -p "Screens/$bundle"
+    xcrun xcresulttool export attachments --path "$result" --output-path "Screens/$bundle/${run##*/}" || true
+  fi' EXIT
+  test_build "$id" -test-timeouts-enabled YES -default-test-execution-time-allowance 180 \
+    -maximum-test-execution-time-allowance 300 -only-testing:"$bundle" \
+    -resultBundlePath "$result" "${2:-test}"
 }
 case "${1:-all}" in
   sources) check_sources ;;
@@ -140,7 +153,11 @@ case "${1:-all}" in
   live)
     xcodebuild -project RailNudge.xcodeproj -scheme RailNudge -destination "id=$(simulator_id)" \
       -parallel-testing-enabled NO 'OTHER_SWIFT_FLAGS=$(inherited) -D LIVE_SEARCH' \
-      -only-testing:RailNudgeTests/LiveSearchTests test ;;
+      -only-testing:RailNudgeTests/LiveSearchTests \
+      -only-testing:RailNudgeUITests/AppTests/testLiveStationSelection test ;;
+  prepare-tests) test_build "$(simulator_id)" build-for-testing ;;
+  unit-built) test_bundle RailNudgeTests test-without-building ;;
+  ui-built) test_bundle RailNudgeUITests test-without-building ;;
   unit) test_bundle RailNudgeTests ;;
   ui) test_bundle RailNudgeUITests ;;
   all) check_sources; build_release; build_simulator RailNudgeLab; capture_lab; (test_bundle RailNudgeTests); (test_bundle RailNudgeUITests) ;;

@@ -54,6 +54,24 @@ struct ServiceError: Error {
 actor Client {
   static let shared = Client()
   enum Access { case publicAccess, account, phone }
+  private let timetableSession: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpShouldSetCookies = false
+    config.urlCredentialStorage = nil
+    config.urlCache = nil
+    return URLSession(configuration: config)
+  }()
+
+  private func readTimetable(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    do {
+      return try await timetableSession.data(for: request)
+    } catch let error as URLError where [.timedOut, .networkConnectionLost].contains(error.code) {
+      // A new query cancels the previous task, including any pending retry.
+      try Task.checkCancellation()
+      return try await timetableSession.data(for: request)
+    }
+  }
+
   private var refreshing: Task<RNCredentials, Error>?
   private func renew(_ old: RNCredentials) async throws {
     if let latest: RNCredentials = Vault.load("auth"), latest.access != old.access { return }
@@ -98,7 +116,12 @@ actor Client {
       guard let key = credentials?.access ?? phone?.scope else { throw ServiceError("sign_in") }
       req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
     }
-    let (data, response) = try await URLSession(configuration: .ephemeral).data(for: req)
+    let (data, response): (Data, URLResponse)
+    if method == "GET" && access == .publicAccess {
+      (data, response) = try await readTimetable(req)
+    } else {
+      (data, response) = try await URLSession(configuration: .ephemeral).data(for: req)
+    }
     let code = (response as? HTTPURLResponse)?.statusCode
     if code == 401, retry, let credentials {
       try await renew(credentials)

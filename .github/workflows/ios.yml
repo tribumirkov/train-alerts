@@ -14,8 +14,9 @@ defaults:
     working-directory: ios
 jobs:
   verify:
-    runs-on: macos-26
-    timeout-minutes: 45
+    # Switch hosted pools on retry if the first pool fails to assign a Mac.
+    runs-on: ${{ github.run_attempt == 2 && 'macos-26' || 'macos-26-intel' }}
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -23,17 +24,24 @@ jobs:
       - run: brew install gitleaks && gitleaks dir --redact .
       - run: Scripts/ci sources
       - run: Scripts/ci release
+      - name: Keep the simulator and StoreKit tests on the same toolchain
+        run: |
+          developer=/Applications/Xcode_26.2.app/Contents/Developer
+          if [[ -d "$developer" ]] && xcrun simctl list devices available -j | grep iOS-26-2 >/dev/null; then
+            echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
+          fi
       - run: Scripts/ci preview
       - run: Scripts/ci lab
+      - run: Scripts/ci prepare-tests
       - run: Scripts/ci capture
         # Include cold simulator boot, installation, launch and both appearances.
-        timeout-minutes: 12
-      - run: Scripts/ci unit
+        timeout-minutes: 16
+      - run: Scripts/ci unit-built
         if: "!cancelled()"
-        timeout-minutes: 10
-      - run: Scripts/ci ui
+        timeout-minutes: 18
+      - run: Scripts/ci ui-built
         if: "!cancelled()"
-        timeout-minutes: 10
+        timeout-minutes: 18
       - name: Package tested simulator builds
         env:
           SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}

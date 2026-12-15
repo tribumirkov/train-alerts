@@ -3,54 +3,129 @@ import SwiftUI
 struct StationList: View {
   @Binding var selection: RNStation?
   var source: String? = nil
-  @Environment(\.dismiss) var dismiss
-  @State var query = ""
-  @State var matches: [RNStation] = []
-  @State var failure: LocalizedStringKey?
-  @EnvironmentObject var s: Session
+  @Environment(\.dismiss) private var dismiss
+  @EnvironmentObject private var s: Session
+  @FocusState private var focused: Bool
+  @State private var query = ""
+  @State private var attempt = 0
+  @State private var response: Response?
+
+  private struct Search: Equatable {
+    let term: String
+    let attempt: Int
+  }
+
+  private struct Response {
+    let search: Search
+    let stations: [RNStation]
+    let failure: LocalizedStringKey?
+  }
+
   var body: some View {
-    List {
-      if selection != nil {
-        Button("Clear") {
-          selection = nil
-          dismiss()
+    let search = Search(
+      term: query.trimmingCharacters(in: .whitespacesAndNewlines), attempt: attempt)
+    VStack(spacing: 0) {
+      HStack(spacing: 10) {
+        Image(systemName: "magnifyingglass").foregroundStyle(Print.pine).accessibilityHidden(true)
+        TextField(
+          "Station name or ID", text: $query,
+          prompt: Text("Station name or ID").foregroundColor(Print.muted)
+        )
+        .focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never)
+        .submitLabel(.search).onSubmit { focused = false }
+        .frame(minHeight: 48).accessibilityIdentifier("stationSearch")
+        if !query.isEmpty {
+          Button {
+            query = ""
+            focused = true
+          } label: {
+            Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+          }.foregroundStyle(Print.muted).accessibilityLabel("Clear search")
+            .accessibilityIdentifier("clearSearch")
         }
       }
-      if let failure { Text(failure) }
-      ForEach(matches, id: \.id) { station in
-        Button {
-          selection = station
-          dismiss()
-        } label: {
-          VStack(alignment: .leading) {
-            Text(
-              verbatim: station.name + " · "
-                + (station.country == "?"
-                  ? String(station.id.prefix(while: { $0 != ":" })) : station.country)
-            ).font(.headline)
-            Text(verbatim: station.locality + " · " + station.id).font(.caption).foregroundStyle(
-              .secondary)
+      .padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 2)
+      .background(Print.stock, in: RoundedRectangle(cornerRadius: 14))
+      .overlay {
+        RoundedRectangle(cornerRadius: 14)
+          .stroke(focused ? Print.carmine : Print.muted, lineWidth: focused ? 2 : 1)
+          .allowsHitTesting(false)
+      }
+      .padding(.horizontal, 16).padding(.vertical, 12)
+      List {
+        if search.term.count < 2 {
+          Text("Type at least two characters to find a station.")
+            .foregroundStyle(Print.muted).listRowBackground(Color.clear).accessibilityIdentifier(
+              "stationHint")
+        } else if search.term.count > 100 {
+          Text("Use 100 characters or fewer.")
+        } else if let response, response.search == search {
+          if let failure = response.failure {
+            Text(failure)
+            Button("Retry connection") { attempt += 1 }
+          } else if response.stations.isEmpty {
+            Text("No matching stations in available feeds.")
+          } else {
+            ForEach(response.stations, id: \.id) { station in
+              stationRow(station)
+            }
+          }
+        } else {
+          HStack {
+            ProgressView()
+            Text("Searching…")
+          }
+        }
+        if selection != nil {
+          Button("Remove selected station") {
+            selection = nil
+            dismiss()
           }
         }
       }
-      Text("Search available timetables by name or station ID. Coverage varies by route.")
-        .foregroundStyle(.secondary)
-    }.paperBackground().toolbar(.visible, for: .navigationBar).navigationTitle("Station")
-      .searchable(text: $query, prompt: "Name or alias")
-      .task(id: query) {
-        matches = []
-        failure = nil
-        guard query.count >= 2 else { return }
-        do {
-          try await Task.sleep(for: .milliseconds(300))
-          let list = try await s.client.stations(q: query)
-          try Task.checkCancellation()
-          matches = list.filter { station in
-            source.map { station.id.hasPrefix($0 + ":") } ?? true
-          }
-          if matches.isEmpty { failure = "No matching stations in available feeds." }
-        } catch { if !Task.isCancelled { failure = s.errorMessage(error) } }
+      .listStyle(.plain).scrollContentBackground(.hidden).scrollDismissesKeyboard(.interactively)
+    }
+    .foregroundStyle(Print.ink).background(Print.paper.ignoresSafeArea())
+    .toolbar(.visible, for: .navigationBar)
+    .navigationTitle(source == nil ? LocalizedStringKey("From") : "To · optional")
+    .navigationBarTitleDisplayMode(.inline)
+    .onAppear { focused = true }
+    .task(id: search) { await find(search) }
+  }
+
+  private func stationRow(_ station: RNStation) -> some View {
+    Button {
+      selection = station
+      dismiss()
+    } label: {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(
+          verbatim: station.name + " · "
+            + (station.country == "?"
+              ? String(station.id.prefix(while: { $0 != ":" })) : station.country)
+        )
+        .font(.headline).foregroundStyle(Print.ink)
+        Text(verbatim: station.locality + " · " + station.id)
+          .font(.caption).foregroundStyle(Print.muted)
+      }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+    }.listRowBackground(Print.stock)
+  }
+
+  private func find(_ search: Search) async {
+    response = nil
+    guard (2...100).contains(search.term.count) else { return }
+    do {
+      try await Task.sleep(for: .milliseconds(300))
+      let list = try await s.client.stations(q: search.term)
+      try Task.checkCancellation()
+      let matches = list.filter { station in
+        source.map { station.id.hasPrefix($0 + ":") } ?? true
       }
+      response = Response(search: search, stations: matches, failure: nil)
+    } catch {
+      guard !Task.isCancelled else { return }
+      response = Response(search: search, stations: [], failure: s.errorMessage(error))
+    }
   }
 }
 
@@ -81,6 +156,7 @@ struct SearchView: View {
             }
           }
         }
+        .accessibilityIdentifier("fromStation")
         NavigationLink {
           StationList(selection: $to, source: from?.id.components(separatedBy: ":").first)
         } label: {
@@ -94,7 +170,7 @@ struct SearchView: View {
             }
           }
         }
-        .disabled(from == nil)
+        .disabled(from == nil).accessibilityIdentifier("toStation")
         DatePicker(
           "Departure", selection: $date, in: Date()...,
           displayedComponents: [.date, .hourAndMinute]

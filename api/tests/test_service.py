@@ -347,6 +347,10 @@ def test_plan_revision_and_nonrunning(tmp_path, monkeypatch):
     files["stop_times"] = files["stop_times"].replace("25:10", "25:20")
     load()
     assert p.resolve(j, T.date())[1] == "changed"
+    files["stop_times"] = files["stop_times"].replace("25:20", "25:00")
+    load()
+    assert p.departures("FR:a", "FR:c", T.date(), "01:10") == []
+    assert p.resolve(j, T.date())[1] == "changed"
 
 
 def test_open_station_and_italian_limit():
