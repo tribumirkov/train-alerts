@@ -115,17 +115,26 @@ capture_lab() {
   fi
   xcrun simctl terminate "$id" com.railnudge.lab
 }
+test_build() {
+  xcodebuild -project RailNudge.xcodeproj -scheme RailNudge -destination "id=$1" \
+    -derivedDataPath build/Tests -parallel-testing-enabled NO "${@:2}"
+}
 test_bundle() {
   id=$(simulator_id)
   bundle="$1"
-  if [[ "$bundle" == RailNudgeTests && -d /Applications/Xcode_26.2.app/Contents/Developer ]] && xcrun simctl list devices available -j | grep iOS-26-2 >/dev/null; then
+  if [[ "${2:-test}" == test && "$bundle" == RailNudgeTests && -d /Applications/Xcode_26.2.app/Contents/Developer ]] && xcrun simctl list devices available -j | grep iOS-26-2 >/dev/null; then
     export DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer
     xcodebuild -version
   fi
   run=$(mktemp -d "${TMPDIR:-/tmp}/RailNudge.XXXXXXXX")
   result="$run/$bundle.xcresult"
-  trap 'if test -d "$result"; then mkdir -p Screens; xcrun xcresulttool export attachments --path "$result" --output-path "Screens/$bundle" || true; fi' EXIT
-  xcodebuild -project RailNudge.xcodeproj -scheme RailNudge -destination "id=$id" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 300 -only-testing:"$bundle" -resultBundlePath "$result" test
+  trap 'if test -d "$result"; then
+    mkdir -p "Screens/$bundle"
+    xcrun xcresulttool export attachments --path "$result" --output-path "Screens/$bundle/${run##*/}" || true
+  fi' EXIT
+  test_build "$id" -test-timeouts-enabled YES -default-test-execution-time-allowance 180 \
+    -maximum-test-execution-time-allowance 300 -only-testing:"$bundle" \
+    -resultBundlePath "$result" "${2:-test}"
 }
 case "${1:-all}" in
   sources) check_sources ;;
@@ -146,6 +155,9 @@ case "${1:-all}" in
       -parallel-testing-enabled NO 'OTHER_SWIFT_FLAGS=$(inherited) -D LIVE_SEARCH' \
       -only-testing:RailNudgeTests/LiveSearchTests \
       -only-testing:RailNudgeUITests/AppTests/testLiveStationSelection test ;;
+  prepare-tests) test_build "$(simulator_id)" build-for-testing ;;
+  unit-built) test_bundle RailNudgeTests test-without-building ;;
+  ui-built) test_bundle RailNudgeUITests test-without-building ;;
   unit) test_bundle RailNudgeTests ;;
   ui) test_bundle RailNudgeUITests ;;
   all) check_sources; build_release; build_simulator RailNudgeLab; capture_lab; (test_bundle RailNudgeTests); (test_bundle RailNudgeUITests) ;;

@@ -4,7 +4,7 @@
 
 Open a pull request or push another commit to an open pull request. The [iOS workflow](https://github.com/tribumirkov/train-alerts/actions/workflows/ios.yml) starts a macOS build. A newer commit on the same PR cancels the previous run. A merge to main also gets its own check. A push to a feature branch with no open PR will wait for a PR or a manual run.
 
-The first attempt runs on a standard Intel Mac. Re-running the workflow switches to an Apple silicon Mac if the first runner pool has no capacity. Both run the same checks. CI builds the downloadable simulator apps for both architectures and verifies the arm64 slice before installation.
+The first attempt runs on a standard Intel Mac. The first retry switches to Apple silicon. Further retries use Intel. Both pools run the same checks. After the unsigned Release build, CI uses Xcode 26.2 when paired with its simulator runtime for StoreKit compatibility. It builds both test bundles once before booting the simulator. The unit and UI steps run those exact bundles separately. CI builds the downloadable simulator apps for both architectures and verifies the arm64 slice before installation.
 
 With GitHub CLI authenticated for this repository, run this from the ios directory of a clean checkout of the pushed commit.
 
