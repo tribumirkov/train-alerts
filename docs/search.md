@@ -4,7 +4,7 @@ The public host is https://peachline.voronio.com. It runs one non-root process, 
 
 ## Observed on 15 December 2026
 
-Date bounds are source-wide. Individual rail routes can have shorter calendars. Departures are scheduled within an hour either side of the requested local time on that date. Only direct journeys in one source qualify. Check /health for the actual active calendars.
+Date bounds are source-wide. Individual rail routes can have shorter calendars. Search returns the next ten eligible departures at or after the selected local time, plus any others in the tenth departure’s minute. It stops at local midnight, so a sparse route or late search can return fewer. Destination and boarding restrictions are applied before counting. Only direct journeys in one source qualify. Check /health for the actual active calendars.
 
 | Feed | Rights and processing | Observed calendar and limits |
 | --- | --- | --- |

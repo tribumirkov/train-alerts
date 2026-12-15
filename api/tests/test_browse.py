@@ -1,6 +1,8 @@
 import io
 import os
+import sqlite3
 import zipfile
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -109,3 +111,76 @@ def test_publication_selection():
     assert catalog.swiss_link(page) == link
     with pytest.raises(ValueError):
         catalog.swiss_link(page.replace(".swiss/", ".swiss.example/"))
+
+
+@contextmanager
+def edit_schedule(tmp_path):
+    path = tmp_path / "DE-FV.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        yield db
+    os.utime(path, (AT.timestamp(), AT.timestamp()))
+
+
+def add_train(db, trip, departure, *, sid="s", board=True, exit=True, dest="b"):
+    db.execute(
+        "insert into trips values (?,?,?,?,?,?)", (trip, sid, "Sample", trip, "EC", "Europe/Paris")
+    )
+    sec = static.seconds(departure + ":00")
+    db.execute("insert into calls values (?,?,?,?,?,?,?)", (trip, "DE-FV:a", "a", 1, sec, board, 1))
+    if dest:
+        db.execute(
+            "insert into calls values (?,?,?,?,?,?,?)",
+            (trip, "DE-FV:" + dest, dest, 2, sec + 60, 0, exit),
+        )
+
+
+def test_next_direct_departures(site, tmp_path):
+    with edit_schedule(tmp_path) as db:
+        db.execute(
+            "insert into station select 'DE-FV:c','Other',locality,country,zone,'other' from station limit 1"
+        )
+        db.execute("insert into service values ('daily','20300101','20300131','1111111')")
+        db.execute("insert into exceptions values ('daily','20300107','2')")
+        add_train(db, "removed", "08:01", sid="daily")
+        add_train(db, "before", "07:59")
+        add_train(db, "terminal", "08:02", dest="")
+        add_train(db, "setdown", "08:03", board=False)
+        add_train(db, "pickup", "08:04", exit=False)
+        add_train(db, "other", "08:05", dest="c")
+        for hour in reversed(range(9, 20)):
+            add_train(db, str(hour), f"{hour:02}:00")
+        add_train(db, "same-minute", "17:00")
+    params = dict(origin="DE-FV:a", day="2030-01-07", clock="08:00")
+    direct = site.get("/v1/departures", params=params | dict(destination="DE-FV:b")).json()
+    assert [j["trip"] for j in direct] == ["k", *map(str, range(9, 18)), "same-minute"]
+    board = site.get("/v1/departures", params=params).json()
+    assert [j["trip"] for j in board] == ["k", "pickup", "other", *map(str, range(9, 16))]
+
+
+def test_departures_stop_at_boarding_midnight(site, tmp_path):
+    with edit_schedule(tmp_path) as db:
+        db.execute("insert into exceptions values ('overnight','20300106','1')")
+        add_train(db, "overnight", "24:10", sid="overnight")
+        add_train(db, "last", "23:59")
+        add_train(db, "tomorrow", "24:00")
+    params = dict(origin="DE-FV:a", day="2030-01-07")
+    rows = site.get("/v1/departures", params=params | dict(clock="00:00")).json()
+    assert [(j["trip"], j["time"]) for j in rows] == [
+        ("overnight", "00:10"),
+        ("k", "08:00"),
+        ("last", "23:59"),
+    ]
+    rows = site.get("/v1/departures", params=params | dict(clock="23:59")).json()
+    assert [j["trip"] for j in rows] == ["last"]
+
+
+def test_departures_across_spring_clock_change(site, tmp_path):
+    with edit_schedule(tmp_path) as db:
+        db.execute("update validity set end='20300331'")
+        db.execute("insert into service values ('sun','20300301','20300331','0000001')")
+        add_train(db, "early", "02:55", sid="sun")  # 01:55 CET from local noon minus 12h
+        add_train(db, "late", "03:10", sid="sun")
+        add_train(db, "tomorrow", "24:00", sid="sun")
+    params = dict(origin="DE-FV:a", day="2030-03-31", clock="01:55")
+    rows = site.get("/v1/departures", params=params).json()
+    assert [j["time"] for j in rows] == ["01:55", "03:10"]

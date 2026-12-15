@@ -11,6 +11,7 @@ import zipfile
 from contextlib import closing
 from datetime import datetime, timedelta
 from hashlib import sha256
+from heapq import merge
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -55,6 +56,23 @@ def fetch(url, target):
         with target.open("wb") as file:
             for chunk in response.iter_bytes():
                 file.write(chunk)
+
+
+WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
+
+
+def load_calendar(db, rows):
+    db.executemany(
+        "insert into service values(?,?,?,?)",
+        (
+            (r["service_id"], r["start_date"], r["end_date"], "".join(r[k] for k in WEEKDAYS))
+            for r in rows("calendar")
+        ),
+    )
+    db.executemany(
+        "insert into exceptions values(?,?,?)",
+        ((r["service_id"], r["date"], r["exception_type"]) for r in rows("calendar_dates")),
+    )
 
 
 def build(market, path):
@@ -132,19 +150,10 @@ def build(market, path):
             country = ext.get("country", country)
             zone = ext.get("zone") or sp.get("stop_timezone") or ZONES.get(country, ZONES[market])
             locality = ext.get("locality", name.split(",")[0])
-            term = " ".join(
-                map(
-                    fold,
-                    [
-                        name,
-                        sid,
-                        locality,
-                        *sorted(terms(name)),
-                        *aliases.get(parent, []),
-                        *ext.get("aliases", []),
-                    ],
-                )
-            )
+            labels = [name, sid, locality, *sorted(terms(name))]
+            labels.extend(aliases.get(parent, []))
+            labels.extend(ext.get("aliases", []))
+            term = " ".join(map(fold, labels))
             db.execute(
                 "insert or ignore into station values(?,?,?,?,?,?)",
                 (sid, name, locality, country, zone, term),
@@ -156,33 +165,7 @@ def build(market, path):
             for r in rows("routes")
             if r["route_type"] == "2" or 100 <= int(r["route_type"]) < 118
         }
-        db.executemany(
-            "insert into service values(?,?,?,?)",
-            (
-                (
-                    r["service_id"],
-                    r["start_date"],
-                    r["end_date"],
-                    "".join(
-                        r[k]
-                        for k in [
-                            "monday",
-                            "tuesday",
-                            "wednesday",
-                            "thursday",
-                            "friday",
-                            "saturday",
-                            "sunday",
-                        ]
-                    ),
-                )
-                for r in rows("calendar")
-            ),
-        )
-        db.executemany(
-            "insert into exceptions values(?,?,?)",
-            ((r["service_id"], r["date"], r["exception_type"]) for r in rows("calendar_dates")),
-        )
+        load_calendar(db, rows)
         included = set()
 
         def trains():
@@ -234,6 +217,7 @@ def build(market, path):
         create index ix_trip on calls(trip,seq);
         create index ix_ex on exceptions(sid,day);
         create index ix_sid on service(sid);
+        create index ix_zone on trips(zone);
         """)
         if not db.execute("select 1 from calls limit 1").fetchone():
             raise ValueError("Empty rail timetable")
@@ -282,61 +266,79 @@ def scope(market, operator, route, number, origin, dest, day):
     return 0
 
 
-def board(db, market, origin, dest, d, clock):
+BOARD_SIZE = 10
+
+
+def _runs(db, origin, day, zone, start, end):
+    """One ordered service day, with GTFS elapsed seconds measured from local noon minus 12h."""
+    key = day.strftime("%Y%m%d")
+    zero = gtfs(day, 0, zone)
+    lo, hi = (int((bound - zero).total_seconds()) for bound in (start, end))
+    sql = """select c.sec,c.trip,c.seq,t.operator,t.number,t.route,c.raw
+        from calls c join trips t on c.trip=t.id
+        where station=? and sec>=? and sec<? and board and t.zone=?
+        and coalesce((select kind from exceptions where sid=t.sid and day=?),
+        (select substr(days,?,1) from service where sid=t.sid and ? between first and last))='1'
+        order by c.sec,c.trip,c.seq"""
+    for sec, *train in db.execute(sql, (origin, lo, hi, zone, key, day.isoweekday(), key)):
+        yield zero + timedelta(seconds=sec), *train, key
+
+
+def board(db, market, origin, dest, d, clock, *, resolving=False):
     r = db.execute("select zone,name from station where id=?", (origin,)).fetchone()
     if not r:
         return []
     zone, name = r
     center = local(d, clock, zone)
-    results = []
-    for offset in [-2, -1, 0, 1]:
-        day = d + timedelta(days=offset)
-        key = day.strftime("%Y%m%d")
-        sec = int((center - gtfs(day, 0, ZONES[market])).total_seconds())
-        sql = """select t.id,t.operator,t.number,t.route,t.zone,c.seq,c.raw,c.sec
-        from calls c join trips t on c.trip=t.id where station=? and sec between ? and ? and board
-        and coalesce((select kind from exceptions where sid=t.sid and day=?),
-        (select substr(days,?,1) from service where sid=t.sid and ? between first and last))='1'"""
-        for trip, op, num, route, tz, seq, raw, ts in db.execute(
-            sql, (origin, sec - 7200, sec + 7200, key, day.isoweekday(), key)
-        ):
-            stamp = gtfs(day, ts, tz).astimezone(ZoneInfo(zone))
-            if stamp.date() != d or abs((stamp - center).total_seconds()) > 3600:
-                continue
-            stops = db.execute(
-                "select station,name,raw,seq,exit from calls join station on station.id=calls.station where trip=? order by seq",
-                (trip,),
-            ).fetchall()
-            tail = [s for s in stops if s[3] > seq]
-            ends = [s for s in tail if s[0] == dest and s[4]]
-            if not tail or (dest and len(ends) != 1):
-                continue
-            out = ends[0] if dest else tail[-1]
-            departure = stamp.strftime("%H:%M")
-            identity = [market, op, num, route, departure, seq, [s[0] for s in stops], dest]
-            sig = sha256(json.dumps(identity).encode()).hexdigest()
-            lead = scope(market, op, route, num, origin, dest, d)
-            results.append(
-                Journey(
-                    origin=origin,
-                    destination=dest,
-                    title=name + " → " + out[1],
-                    operator=op,
-                    number=num,
-                    route=route,
-                    direction=tail[-1][1],
-                    day=d.isoformat(),
-                    time=departure,
-                    zone=zone,
-                    stops=[s[1] for s in tail if s[3] <= out[3]],
-                    signature=sig,
-                    source=market,
-                    trip=trip,
-                    service=key,
-                    boarding=f"{seq}|{raw}",
-                    end=f"{out[3]}|{out[2]}" if dest else "",
-                    max_lead=lead,
-                    coverage="supported" if lead else "timetable_only",
-                )
+    start, end = center, local(d + timedelta(days=1), "00:00", zone)
+    if resolving:
+        # Watch identity checks must still see earlier revisions and all same-time candidates.
+        start = max(local(d, "00:00", zone), center - timedelta(hours=1))
+        end = min(end, center + timedelta(hours=1, seconds=1))
+    streams = [
+        _runs(db, origin, d + timedelta(days=offset), tz, start, end)
+        for (tz,) in db.execute("select distinct zone from trips")
+        for offset in (-2, -1, 0, 1)
+    ]
+    results: list[Journey] = []
+    for at, trip, seq, op, num, route, raw, key in merge(*streams):
+        stamp = at.astimezone(ZoneInfo(zone))
+        departure = stamp.strftime("%H:%M")
+        if not resolving and len(results) >= BOARD_SIZE and departure != results[-1].time:
+            break
+        stops = db.execute(
+            "select station,name,raw,seq,exit from calls join station on station.id=calls.station where trip=? order by seq",
+            (trip,),
+        ).fetchall()
+        tail = [s for s in stops if s[3] > seq]
+        ends = [s for s in tail if s[0] == dest and s[4]]
+        if not tail or (dest and len(ends) != 1):
+            continue
+        out = ends[0] if dest else tail[-1]
+        identity = [market, op, num, route, departure, seq, [s[0] for s in stops], dest]
+        sig = sha256(json.dumps(identity).encode()).hexdigest()
+        lead = scope(market, op, route, num, origin, dest, d)
+        results.append(
+            Journey(
+                origin=origin,
+                destination=dest,
+                title=name + " → " + out[1],
+                operator=op,
+                number=num,
+                route=route,
+                direction=tail[-1][1],
+                day=d.isoformat(),
+                time=departure,
+                zone=zone,
+                stops=[s[1] for s in tail if s[3] <= out[3]],
+                signature=sig,
+                source=market,
+                trip=trip,
+                service=key,
+                boarding=f"{seq}|{raw}",
+                end=f"{out[3]}|{out[2]}" if dest else "",
+                max_lead=lead,
+                coverage="supported" if lead else "timetable_only",
             )
-    return sorted(results, key=lambda j: j.time)
+        )
+    return results

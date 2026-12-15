@@ -128,7 +128,7 @@ document.querySelector("form").onsubmit = async event => {
     statusLine.textContent = journeys.length ? "Scheduled departures · " + day.value : "No matching departures";
     const range = windows?.[source(selected.origin)];
     const key = day.value.replaceAll("-", "");
-    id("hint").textContent = journeys.length ? "Within one hour. Tap a train for stops. No live status."
+    id("hint").textContent = journeys.length ? "Next departures from the selected time. Tap a train for stops. No live status."
       : range && (key < range[0] || key > range[1]) ? "Outside this timetable’s date range."
       : "Try another time or destination. A missing train does not mean cancellation.";
     results.replaceChildren(...journeys.map(line));
