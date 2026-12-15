@@ -140,7 +140,8 @@ case "${1:-all}" in
   live)
     xcodebuild -project RailNudge.xcodeproj -scheme RailNudge -destination "id=$(simulator_id)" \
       -parallel-testing-enabled NO 'OTHER_SWIFT_FLAGS=$(inherited) -D LIVE_SEARCH' \
-      -only-testing:RailNudgeTests/LiveSearchTests test ;;
+      -only-testing:RailNudgeTests/LiveSearchTests \
+      -only-testing:RailNudgeUITests/AppTests/testLiveStationSelection test ;;
   unit) test_bundle RailNudgeTests ;;
   ui) test_bundle RailNudgeUITests ;;
   all) check_sources; build_release; build_simulator RailNudgeLab; capture_lab; (test_bundle RailNudgeTests); (test_bundle RailNudgeUITests) ;;
