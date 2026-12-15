@@ -1,0 +1,8 @@
+*
+!pyproject.toml
+!uv.lock
+!rn
+!dev
+!alembic.ini
+!migrations
+**/__pycache__

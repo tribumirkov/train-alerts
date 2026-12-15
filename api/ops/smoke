@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+base=${BASE:-http://127.0.0.1:8810}
+curl --retry 20 --retry-delay 2 --retry-connrefused --retry-all-errors -fsS "$base/ready"
+curl -fsS "$base/v1/coverage" | grep '"source":"FR"'
+test "$(curl -s -o /dev/null -w '%{http_code}' "$base/v1/watches")" = 401
+curl -fsS "$base/health"

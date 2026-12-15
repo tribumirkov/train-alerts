@@ -1,0 +1,7 @@
+[Unit]
+Description=Daily Peachline backup
+[Timer]
+OnCalendar=*-*-* 01:10:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target

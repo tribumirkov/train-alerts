@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+db="restore_$(date +%s)_$$"
+docker compose exec -T db createdb -U postgres "$db"
+trap 'docker compose exec -T db dropdb -U postgres "$db"' EXIT
+docker compose exec -T db pg_restore -U postgres -d "$db" --exit-on-error <"$1"
+docker compose exec -T db psql -U postgres -d "$db" -v ON_ERROR_STOP=1 -c 'select version_num from alembic_version;select count(*) from occurrences;'

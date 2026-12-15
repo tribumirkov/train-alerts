@@ -1,0 +1,25 @@
+groups:
+  - name: railnudge
+    rules:
+      - alert: RailWorkerMissing
+        expr: absent(rail_worker_age) or rail_worker_age > 90
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: Peachline worker heartbeat has stopped
+      - alert: RailJobsBehind
+        expr: rail_lag > 30
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: Due jobs are waiting for workers
+      - alert: RailUnknownSpike
+        expr: increase(rail_events_total{event="result:unknown"}[10m]) > 5
+        labels: {severity: warning}
+        annotations:
+          summary: Check upstream access and timetable pairing
+      - alert: RailDeliveryFailure
+        expr: increase(rail_events_total{event=~"push:failed|push:rejected|store_failure|result:missed"}[10m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: Inspect Apple credentials, deadlines and worker health

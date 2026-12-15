@@ -1,0 +1,83 @@
+name: peachline
+x-logs: &logs
+  driver: json-file
+  options: {max-size: "10m", max-file: "4"}
+x-app: &app
+  build:
+    context: .
+    target: ${BUILD_TARGET:-production}
+  environment:
+    DATABASE_URL_FILE: /run/rail/database_url
+    APPLE_ENV: ${APPLE_ENV:-Sandbox}
+    PUSH_ENV: ${PUSH_ENV:-}
+    TRUST_COMPOSE_PROXY: ${TRUST_COMPOSE_PROXY:-}
+    BUNDLE: ${BUNDLE:-com.railnudge.ios}
+    TEAM: ${TEAM:-}
+    APPLE_ID: ${APPLE_ID:-}
+    APNS_ID: ${APNS_ID:-}
+    SIGNIN_ID: ${SIGNIN_ID:-}
+    STORE_ID: ${STORE_ID:-}
+    STORE_ISSUER: ${STORE_ISSUER:-}
+    ROOTS: /run/rail/roots
+    RAIL_DIR: /app/data
+    SIMULATE: ${SIMULATE:-cancelled}
+    CH_STATIC_URL: ${CH_STATIC_URL:-}
+  volumes:
+    - ./secrets/app:/run/rail:ro
+    - feeds:/app/data
+  logging: *logs
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: railnudge
+      POSTGRES_PASSWORD_FILE: /run/secrets/db
+    secrets: [db, role]
+    volumes:
+      - pg:/var/lib/postgresql/data
+      - ./ops/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    logging: *logs
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U postgres -d railnudge"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    <<: *app
+    restart: "no"
+    depends_on:
+      db: {condition: service_healthy}
+    command: alembic upgrade head
+  api:
+    <<: *app
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    ports: ["127.0.0.1:8810:8000"]
+  worker:
+    <<: *app
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    command: python -m rn.jobs
+    stop_grace_period: 45s
+  proxy:
+    profiles: [https]
+    image: caddy:2-alpine
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports: ["80:80","443:443"]
+    volumes: ["./ops/Caddyfile:/etc/caddy/Caddyfile:ro","tls:/data","config:/config"]
+    depends_on: [api]
+    logging: *logs
+    restart: unless-stopped
+secrets:
+  db: {file: ./secrets/db}
+  role: {file: ./secrets/role}
+volumes:
+  pg:
+  feeds:
+  tls:
+  config:

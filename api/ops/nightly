@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+: "${BACKUP_DIR:?private encrypted backup destination required}"
+: "${AGE_RECIPIENT:?set a verified age public recipient}"
+test -d "$BACKUP_DIR"
+tmp=$(mktemp -d "$BACKUP_DIR/.backup.XXXXXXXX")
+trap 'rm -f "$tmp/data.dump" "$tmp/data.dump.tmp" "$tmp/data.age"; rmdir "$tmp"' EXIT
+./ops/backup "$tmp/data.dump"
+./ops/restore-test "$tmp/data.dump"
+age -r "$AGE_RECIPIENT" -o "$tmp/data.age" "$tmp/data.dump"
+name="$BACKUP_DIR/rail-$(date -u +%Y%m%dT%H%M%SZ).dump.age"
+test ! -e "$name"
+mv "$tmp/data.age" "$name"

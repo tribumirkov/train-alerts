@@ -1,0 +1,148 @@
+#!/bin/bash
+set -euo pipefail
+
+check_sources() {
+  python3 Scripts/generate.py --check
+  python3 -B Scripts/test_artifacts.py
+  (
+    executable=$(mktemp "${TMPDIR:-/tmp}/peachline-tests.XXXXXXXX")
+    trap 'rm -f "$executable"' EXIT
+    swiftc Core/*.swift Scripts/portable.swift -o "$executable"
+    "$executable"
+  )
+  swiftc -parse App/*.swift Lab/*.swift
+  swiftc -parse App/*.swift Production/*.swift Tests/*.swift UITests/*.swift
+  xcrun swift-format lint App/*.swift Lab/*.swift Production/*.swift Core/Client.swift Core/Clock.swift Tests/*.swift UITests/*.swift
+  python3 - <<'PY'
+import json,pathlib,plistlib
+for f in pathlib.Path("App").glob("*.xcstrings"):
+    catalog=json.loads(f.read_text())
+    for key,item in catalog["strings"].items():
+        assert set(item["localizations"])=={"en","de","fr","it"},key
+strings=json.loads(pathlib.Path("App/Localizable.xcstrings").read_text())["strings"]
+for key in ("Peachline", "Peachline Plus", "Your train is cancelled. Open Peachline for details.", "Check due Peachline alarms"):
+    assert all("Peachline" in entry["stringUnit"]["value"] for entry in strings[key]["localizations"].values()),key
+for target,display in [("RailNudge","Peachline"),("RailNudgeLab","Peachline Lab")]:
+    info=plistlib.loads(pathlib.Path(f"Config/{target}-Info.plist").read_bytes())
+    assert info["CFBundleDisplayName"]==display
+for f in pathlib.Path(".").glob("*/PrivacyInfo.xcprivacy"):
+    assert not plistlib.load(f.open("rb"))["NSPrivacyTracking"]
+project=pathlib.Path("RailNudge.xcodeproj/project.pbxproj").read_text()
+assert "XCRemoteSwiftPackageReference" not in project, "New dependencies require an audit and lockfile"
+PY
+}
+build_release() {
+  xcodebuild -version
+  sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+  find "$sdk/System/Library/Frameworks/AlarmKit.framework" -name '*.swiftinterface' -exec grep -HE 'func (schedule|cancel|stop)|var alarms:|func alarm\(' {} + > "$TMPDIR/AlarmKit.txt"
+  head -20 "$TMPDIR/AlarmKit.txt"
+  xcodebuild -project RailNudge.xcodeproj -scheme RailNudge -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+}
+simulator_id() {
+  xcrun simctl list devices available -j | python3 -c '
+import json,sys,re
+devices=json.load(sys.stdin)["devices"]
+available=[]
+for runtime, rows in devices.items():
+    match=re.search(r"\.iOS-(\d+(?:-\d+)*)$",runtime)
+    if match and int(match[1].split("-")[0])>=26:
+        available.extend((runtime,d) for d in rows if d["name"].startswith("iPhone"))
+if not available:
+    sys.exit("Install an iOS 26+ iPhone runtime in Xcode Settings > Components.")
+available.sort(key=lambda pair:tuple(map(int,pair[0].split("iOS-")[-1].split("-"))),reverse=True)
+# FB22237318 breaks StoreKit session configuration on 26.5 under xcodebuild.
+preferred=[pair for pair in available if pair[0].endswith(("iOS-26-2","iOS-26-1"))]
+runtime,device=(preferred or available)[0]
+print("Testing on",runtime,device["name"],file=sys.stderr)
+print(device["udid"])'
+}
+build_simulator() {
+  local scheme="$1" id
+  id=$(simulator_id)
+  xcodebuild -project RailNudge.xcodeproj -scheme "$scheme" -configuration Debug \
+    -derivedDataPath build -destination "id=$id" CODE_SIGNING_ALLOWED=NO build
+}
+launch_simulator() {
+  local scheme="$1" bundle="$2" id developer hub
+  build_simulator "$scheme"
+  id=$(simulator_id)
+  xcrun simctl bootstatus "$id" -b
+  developer=${DEVELOPER_DIR:-$(xcode-select -p)}
+  hub="$developer/../Applications/DeviceHub.app"
+  if [[ -d "$hub" ]]; then
+    # Xcode 27 opens the specific device in Device Hub once boot finishes.
+    open -a "$hub" "devices://device/open?id=$id"
+  else
+    open "$developer/Applications/Simulator.app" --args -CurrentDeviceUDID "$id"
+  fi
+  xcrun simctl install "$id" "build/Build/Products/Debug-iphonesimulator/$scheme.app"
+  xcrun simctl launch --terminate-running-process "$id" "$bundle"
+}
+verify_packages() (
+  set -e
+  local id staging
+  id=$(simulator_id)
+  staging=$(mktemp -d "${TMPDIR:-/tmp}/Peachline.XXXXXXXX")
+  trap 'rm -rf "$staging"' EXIT
+  for archive in build/packages/*.zip; do
+    ditto -x -k "$archive" "$staging"
+  done
+  xcrun simctl bootstatus "$id" -b
+  for app in "$staging"/*.app; do
+    bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+    xcrun simctl install "$id" "$app"
+    xcrun simctl launch --terminate-running-process "$id" "$bundle"
+  done
+)
+capture_lab() {
+  id=$(simulator_id)
+  mkdir -p Screens
+  xcrun simctl bootstatus "$id" -b
+  xcrun simctl install "$id" build/Build/Products/Debug-iphonesimulator/RailNudgeLab.app
+  xcrun simctl launch "$id" com.railnudge.lab
+  sleep 6
+  xcrun simctl io "$id" screenshot Screens/Lab.png
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    xcrun simctl ui "$id" appearance dark
+    # SpringBoard can update the status bar several seconds after the app.
+    sleep 8
+    xcrun simctl io "$id" screenshot Screens/LabDark.png
+    xcrun simctl ui "$id" appearance light
+  fi
+  xcrun simctl terminate "$id" com.railnudge.lab
+}
+test_bundle() {
+  id=$(simulator_id)
+  bundle="$1"
+  if [[ "$bundle" == RailNudgeTests && -d /Applications/Xcode_26.2.app/Contents/Developer ]] && xcrun simctl list devices available -j | grep iOS-26-2 >/dev/null; then
+    export DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer
+    xcodebuild -version
+  fi
+  run=$(mktemp -d "${TMPDIR:-/tmp}/RailNudge.XXXXXXXX")
+  result="$run/$bundle.xcresult"
+  trap 'if test -d "$result"; then mkdir -p Screens; xcrun xcresulttool export attachments --path "$result" --output-path "Screens/$bundle" || true; fi' EXIT
+  xcodebuild -project RailNudge.xcodeproj -scheme RailNudge -destination "id=$id" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 300 -only-testing:"$bundle" -resultBundlePath "$result" test
+}
+case "${1:-all}" in
+  sources) check_sources ;;
+  release) build_release ;;
+  lab) build_simulator RailNudgeLab ;;
+  run-app) launch_simulator RailNudge com.railnudge.ios ;;
+  preview) build_simulator PeachlinePreview ;;
+  run-preview) launch_simulator PeachlinePreview com.railnudge.peachline.preview ;;
+  run-lab) launch_simulator RailNudgeLab com.railnudge.lab ;;
+  package)
+    build_simulator RailNudge
+    python3 Scripts/artifacts.py package
+    verify_packages
+    ;;
+  capture) capture_lab ;;
+  live)
+    xcodebuild -project RailNudge.xcodeproj -scheme RailNudge -destination "id=$(simulator_id)" \
+      -parallel-testing-enabled NO 'OTHER_SWIFT_FLAGS=$(inherited) -D LIVE_SEARCH' \
+      -only-testing:RailNudgeTests/LiveSearchTests test ;;
+  unit) test_bundle RailNudgeTests ;;
+  ui) test_bundle RailNudgeUITests ;;
+  all) check_sources; build_release; build_simulator RailNudgeLab; capture_lab; (test_bundle RailNudgeTests); (test_bundle RailNudgeUITests) ;;
+  *) echo "Use Scripts/build --help for build commands." >&2; exit 2 ;;
+esac

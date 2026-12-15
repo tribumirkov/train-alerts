@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+for market in "$@"; do
+  case "$market" in
+    FR|CH|IT) docker compose exec -T worker python -m rn.probe "$market" --download ;;
+    *) echo "Unsupported market" >&2; exit 1 ;;
+  esac
+done

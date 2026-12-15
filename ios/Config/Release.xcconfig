@@ -1,0 +1,4 @@
+API_HOST = api.railnudge.invalid
+APPLE_ENVIRONMENT = Production
+PUSH_MODE = production
+#include? "Local.xcconfig"

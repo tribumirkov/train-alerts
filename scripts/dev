@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+case "${1:-search}" in
+  search)
+    docker build --target search -t peachline:local api
+    exec docker run --rm --memory=512m -p 127.0.0.1:8811:8000 peachline:local ;;
+  full) cd api; exec ops/bootstrap ;;
+  lab|app|preview) exec ios/Scripts/build "$1" ;;
+  *) echo "Use scripts/dev search, full, preview, app or lab" >&2; exit 2 ;;
+esac

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+umask 077
+file=${1:-rail-$(date -u +%Y%m%dT%H%M%SZ).dump}
+test ! -e "$file"
+docker compose exec -T db pg_dump -U postgres -Fc railnudge >"$file.tmp"
+mv "$file.tmp" "$file"

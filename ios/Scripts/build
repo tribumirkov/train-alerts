@@ -1,0 +1,75 @@
+#!/bin/bash
+# Entry point for the GitHub build and optional local Xcode tasks.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+usage() {
+  cat <<'HELP'
+Run from train-alerts/ios
+
+  Scripts/build              Follow GitHub CI for HEAD and fetch apps and screenshots
+  Scripts/build start        Request a new GitHub build of the pushed branch
+  Scripts/build check        Run source checks and portable tests on this Mac
+  Scripts/build preview      Open the read-only timetable preview in Simulator
+  Scripts/build lab          Build and open Peachline Lab in Simulator
+  Scripts/build app          Build and open Peachline in Simulator
+  Scripts/build test         Run local Release, Lab, capture, unit and UI checks
+  Scripts/build archive      Create a local signed .xcarchive, without uploading
+                             Set TEAM, API_HOST and BUILD_NUMBER explicitly
+HELP
+}
+if [[ $# -gt 1 ]]; then usage >&2; exit 2; fi
+case "${1:-fetch}" in
+  fetch) exec python3 Scripts/artifacts.py fetch ;;
+  start)
+    repo=tribumirkov/train-alerts
+    branch=$(git branch --show-current)
+    if [[ -z "$branch" || -n "$(git status --porcelain)" ]]; then
+      echo "Start requires a clean checkout of a pushed branch." >&2
+      exit 1
+    fi
+    remote=$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha)
+    if [[ "$remote" != "$(git rev-parse HEAD)" ]]; then
+      echo "The GitHub branch differs from your checkout." >&2
+      exit 1
+    fi
+    gh workflow run ios.yml --repo "$repo" --ref "$branch"
+    echo "When the new run is queued, use Scripts/build to follow it and fetch the result."
+    exit 0
+    ;;
+  check) exec Scripts/ci sources ;;
+  lab|app|preview|test|archive) ;;
+  -h|--help|help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+# Prefer the caller's Xcode. Fall back to the standard app without changing xcode-select.
+if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]] &&
+   ! xcodebuild -version >/dev/null 2>&1; then
+  export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+if ! xcodebuild -version >/dev/null 2>&1 || ! xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
+  echo 'Install full Xcode 26+ with iOS support and open it once. For GitHub builds use Scripts/build.' >&2
+  exit 1
+fi
+case "$1" in
+  app|lab|preview) exec Scripts/ci "run-$1" ;;
+  test) exec Scripts/ci all ;;
+  archive)
+    : "${TEAM:?Set TEAM to your Apple Developer team ID}"
+    : "${API_HOST:?Set API_HOST to the production API hostname}"
+    : "${BUILD_NUMBER:?Choose an unused positive build number}"
+    if [[ ! "$TEAM" =~ ^[A-Z0-9]{10}$ || ! "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ||
+          ! "$API_HOST" =~ ^[a-zA-Z0-9.-]+\.[a-zA-Z]+$ || "$API_HOST" == *.invalid ]]; then
+      echo 'Check TEAM, BUILD_NUMBER and API_HOST (host only).' >&2
+      exit 2
+    fi
+    destination="$PWD/build/Peachline-$BUILD_NUMBER.xcarchive"
+    if [[ -e "$destination" ]]; then echo "Archive already exists at $destination" >&2; exit 1; fi
+    Scripts/ci sources
+    xcodebuild -project RailNudge.xcodeproj -scheme RailNudge -configuration Release \
+      -destination 'generic/platform=iOS' -archivePath "$destination" archive \
+      DEVELOPMENT_TEAM="$TEAM" API_HOST="$API_HOST" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+      APPLE_ENVIRONMENT=Production PUSH_MODE=production CODE_SIGNING_ALLOWED=YES
+    codesign --verify --strict "$destination/Products/Applications/RailNudge.app"
+    echo "Local archive saved to $destination"
+    ;;
+esac

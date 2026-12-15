@@ -1,0 +1,21 @@
+{
+  "identifier":"46F90F8E-E076-4211-A65A-364F7D712135",
+  "nonRenewingSubscriptions":[], "products":[],
+  "settings":{"_failTransactionsEnabled":false,"_locale":"en_US","_storefront":"DEU","_storeKitErrors":[]},
+  "subscriptionGroups":[{
+    "id":"C553C749","localizations":[],"name":"Peachline Plus",
+    "subscriptions":[{
+      "adHocOffers":[],"codeOffers":[],"displayPrice":"2.00","familyShareable":false,"groupNumber":1,
+      "internalID":"87991F46","introductoryOffer":null,
+      "localizations":[
+        {"description":"Continued train checks","displayName":"Peachline Plus","locale":"en_US"},
+        {"description":"Weitere einzelne und wiederkehrende Zugprüfungen.","displayName":"Peachline Plus","locale":"de_DE"},
+        {"description":"Continuez les vérifications uniques ou répétées.","displayName":"Peachline Plus","locale":"fr_FR"},
+        {"description":"Continua i controlli singoli e ripetuti.","displayName":"Peachline Plus","locale":"it_IT"}
+      ],
+      "productID":"com.railnudge.plus.monthly","recurringSubscriptionPeriod":"P1M",
+      "referenceName":"Peachline Plus monthly","subscriptionGroupID":"C553C749","type":"RecurringSubscription","winBackOffers":[]
+    }]
+  }],
+  "version":{"major":4,"minor":0}
+}

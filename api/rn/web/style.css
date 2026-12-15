@@ -1,0 +1,42 @@
+:root {
+  color-scheme: light dark;
+  --paper:#f3ead8; --card:#fffcf4; --ink:#113b43; --muted:#476061; --edge:#9ba69c;
+  --action:#a5362f; --accent:#ffd5ad; --focus:#007278;
+  background:var(--paper); color:var(--ink); font: 17px/1.4 system-ui,sans-serif
+}
+@media (prefers-color-scheme:dark) {
+  :root { --paper:#0a2228; --card:#12353b; --ink:#fff4df; --muted:#c4d8d2; --edge:#658a85; --focus:#ffd5ad }
+}
+* { box-sizing:border-box }
+body { margin:0 }
+main { margin:auto; max-width:38rem; padding:0 clamp(12px,4vw,32px) 40px }
+header,h1,h2 { font: bold 2rem/1.1 Georgia,serif; margin:0 }
+header { display:flex; gap:12px; align-items:center; margin:24px 0; letter-spacing:-1px }
+header img { border-radius:14px }
+article { background:var(--card); border-radius:20px; padding:clamp(16px,5vw,32px); box-shadow:0 6px 24px #10293914; border-top:6px solid var(--action) }
+p,span,small,footer { color:var(--muted); font-weight:400 }
+p { margin:8px 0 16px }
+label,button { font-weight:650 }
+button,input { font-family:inherit; font-size:1rem; color:inherit; min-height:48px; width:100%; min-width:0; border:1px solid var(--edge); background:transparent; border-radius:10px; padding:8px 12px; margin-top:4px }
+input { display:block; appearance:none; text-align:left }
+button,summary { cursor:pointer }
+:focus-visible { outline:3px solid var(--focus); outline-offset:3px }
+button:disabled,input:disabled { opacity:.65; cursor:default }
+.field,.time { margin-bottom:16px }
+small { display:block; overflow-wrap:anywhere; margin-top:4px }
+.time { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); gap:12px }
+.choices { overflow:auto; max-height:15rem }
+.choices button { text-align:left; border:0; border-bottom:1px solid var(--edge); border-radius:0; font-weight:500; overflow-wrap:anywhere }
+.choices button:is(:hover,:focus) { outline-offset:-3px; color:#113b43; background:var(--accent) }
+#find { background:var(--action); color:white; border:0; min-height:52px }
+section,footer { margin-top:24px }
+section { padding-top:20px; border-top:2px dashed var(--edge) }
+h2 { font-size:1.3rem; color:var(--ink) }
+section p { margin-bottom:0 }
+details { border-bottom:1px solid var(--edge); padding:12px 0; overflow-wrap:anywhere }
+summary { min-height:44px }
+summary strong { font-variant-numeric:tabular-nums }
+summary b { color:#113b43; background:var(--accent); padding:2px 6px; border-radius:4px; font-size:.9rem }
+summary small { padding-left:20px }
+footer { font-size:.9rem }
+a { color:var(--ink) }

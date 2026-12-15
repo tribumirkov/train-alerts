@@ -1,0 +1,55 @@
+name: iOS
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    working-directory: ios
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: brew install gitleaks && gitleaks dir --redact .
+      - run: Scripts/ci sources
+      - run: Scripts/ci release
+      - run: Scripts/ci preview
+      - run: Scripts/ci lab
+      - run: Scripts/ci capture
+        # Include cold simulator boot, installation, launch and both appearances.
+        timeout-minutes: 12
+      - run: Scripts/ci unit
+        if: "!cancelled()"
+        timeout-minutes: 10
+      - run: Scripts/ci ui
+        if: "!cancelled()"
+        timeout-minutes: 10
+      - name: Package tested simulator builds
+        env:
+          SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: Scripts/ci package
+      - name: Save simulator apps
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: peachline-apps
+          path: ios/build/packages/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Save simulator screenshots and diagnostics
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: simulator
+          path: ios/Screens
+          retention-days: 7
+          if-no-files-found: warn

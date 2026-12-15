@@ -1,0 +1,12 @@
+build/
+.build/
+*.xcuserstate
+xcuserdata/
+*.xcarchive
+*.xcresult
+*.mobileprovision
+*.p8
+*.p12
+.DS_Store
+Config/Local.xcconfig
+Screens/

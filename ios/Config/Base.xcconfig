@@ -1,0 +1,4 @@
+API_HOST = peachline.voronio.com
+APPLE_ENVIRONMENT = Sandbox
+PUSH_MODE = development
+#include? "Local.xcconfig"

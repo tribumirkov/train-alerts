@@ -1,0 +1,27 @@
+{
+  "api/rn/api.py": {
+    "excess": {
+      "lines": 112
+    },
+    "sha256": "fc3a75c407082c84dde58304c4ace1ce1dde588af31c2bb9602758910d25b1f6"
+  },
+  "api/rn/jobs.py": {
+    "excess": {
+      "function run": 27,
+      "lines": 35
+    },
+    "sha256": "93d147fe2b9b2bbc74fd61066a4bc90b527f813ce64f3db951335f494f4d41b3"
+  },
+  "api/rn/static.py": {
+    "excess": {
+      "function build": 109
+    },
+    "sha256": "6fb925f8528e03d7a465017c3b173ce41a8c62e84f15a88c3d8ffd44803f8a7e"
+  },
+  "ios/Production/Home.swift": {
+    "excess": {
+      "lines": 20
+    },
+    "sha256": "dbe23c44719c154431061814b4b8a8d96c2881bc02b9777fea58b928f29e922f"
+  }
+}

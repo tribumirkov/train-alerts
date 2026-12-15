@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+name=rn-check-$$
+docker run --name "$name" --rm -d -e POSTGRES_DB=railnudge -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1::5432 postgres:17-alpine >/dev/null
+trap 'docker stop "$name" >/dev/null' EXIT
+port=$(docker port "$name" 5432/tcp | cut -d: -f2)
+unset DATABASE_URL_FILE
+export DATABASE_URL="postgresql+psycopg://postgres@127.0.0.1:$port/railnudge"
+for i in {1..30}; do docker exec "$name" pg_isready -U postgres -h 127.0.0.1 >/dev/null && break; sleep 1; done
+uv sync --frozen
+uv run ruff check rn tests dev
+uv run ruff format --check rn tests dev
+uv run mypy rn
+uv run alembic upgrade head
+uv run alembic downgrade base
+uv run alembic upgrade head
+uv run alembic check
+ALLOW_TEST_DATABASE=yes uv run pytest -q
+uv run python -m rn.contract | diff -u openapi.json -
+PROFILE=development ALLOW_TEST_DATABASE=yes uv run python -m dev.integration

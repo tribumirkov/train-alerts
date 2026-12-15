@@ -1,0 +1,124 @@
+name: RailNudge
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  developmentLanguage: en
+  xcodeVersion: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.0"
+    GENERATE_INFOPLIST_FILE: YES
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_EMIT_LOC_STRINGS: NO
+    LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+targetTemplates:
+  App:
+    type: application
+    platform: iOS
+    configFiles:
+      Debug: Config/Base.xcconfig
+      Release: Config/Release.xcconfig
+    settings:
+      base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+    sources: [App, Core]
+    info:
+      path: Config/${target_name}-Info.plist
+      properties:
+        CFBundleDisplayName: ${displayName}
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSAlarmKitUsageDescription: Schedule alarms you request for tests or confirmed train cancellations.
+        APIBase: https://$(API_HOST)
+        AppleEnvironment: $(APPLE_ENVIRONMENT)
+        ITSAppUsesNonExemptEncryption: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+targets:
+  RailNudge:
+    templates: [App]
+    templateAttributes:
+      displayName: Peachline
+    sources: [Production]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.railnudge.ios
+    entitlements:
+      path: Config/RailNudge.entitlements
+      properties:
+        aps-environment: $(PUSH_MODE)
+        com.apple.developer.applesignin: [Default]
+  RailNudgeLab:
+    templates: [App]
+    templateAttributes:
+      displayName: Peachline Lab
+    sources: [Lab]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.railnudge.lab
+  PeachlinePreview:
+    templates: [App]
+    templateAttributes:
+      displayName: Peachline Preview
+    sources: [Production]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.railnudge.peachline.preview
+        API_HOST: peachline.voronio.com
+  RailNudgeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests, {path: Config/Plus.storekit, buildPhase: resources}]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.railnudge.tests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/RailNudge.app/RailNudge
+        BUNDLE_LOADER: $(TEST_HOST)
+    dependencies:
+      - target: RailNudge
+  RailNudgeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        TEST_TARGET_NAME: RailNudge
+        PRODUCT_BUNDLE_IDENTIFIER: com.railnudge.ui-tests
+    dependencies:
+      - target: RailNudge
+schemes:
+  RailNudge:
+    build:
+      targets:
+        RailNudge: all
+    test:
+      targets: [RailNudgeTests, RailNudgeUITests]
+    archive:
+      config: Release
+  RailNudgeLab:
+    build:
+      targets:
+        RailNudgeLab: all
+    run:
+      config: Debug
+  PeachlinePreview:
+    build:
+      targets:
+        PeachlinePreview: all
+    run:
+      config: Debug
+  RailNudgeStore:
+    build:
+      targets:
+        RailNudge: all
+    run:
+      config: Debug
+      storeKitConfiguration: Config/Plus.storekit

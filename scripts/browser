@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+uv run --no-project --with playwright==1.66.0 python -m playwright install chromium webkit
+uv run --no-project --with playwright==1.66.0 python scripts/browser.py

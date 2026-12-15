@@ -1,0 +1,13 @@
+[Unit]
+Description=Peachline PostgreSQL backup and isolated restore drill
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+User=railnudge
+WorkingDirectory=/opt/train-alerts/api
+ExecStart=/opt/train-alerts/api/ops/nightly
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=2h
+EnvironmentFile=/etc/railnudge-backup
