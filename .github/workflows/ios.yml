@@ -14,7 +14,8 @@ defaults:
     working-directory: ios
 jobs:
   verify:
-    runs-on: macos-26
+    # Switch hosted pools on retry if the first pool fails to assign a Mac.
+    runs-on: ${{ github.run_attempt == 1 && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

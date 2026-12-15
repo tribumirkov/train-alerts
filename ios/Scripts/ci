@@ -57,10 +57,12 @@ print("Testing on",runtime,device["name"],file=sys.stderr)
 print(device["udid"])'
 }
 build_simulator() {
-  local scheme="$1" id
+  local scheme="$1" id only_active=YES
+  # The downloadable apps need an Apple silicon slice even when built on Intel.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then only_active=NO; fi
   id=$(simulator_id)
   xcodebuild -project RailNudge.xcodeproj -scheme "$scheme" -configuration Debug \
-    -derivedDataPath build -destination "id=$id" CODE_SIGNING_ALLOWED=NO build
+    -derivedDataPath build -destination "id=$id" ONLY_ACTIVE_ARCH="$only_active" CODE_SIGNING_ALLOWED=NO build
 }
 launch_simulator() {
   local scheme="$1" bundle="$2" id developer hub
@@ -80,7 +82,7 @@ launch_simulator() {
 }
 verify_packages() (
   set -e
-  local id staging
+  local id staging executable
   id=$(simulator_id)
   staging=$(mktemp -d "${TMPDIR:-/tmp}/Peachline.XXXXXXXX")
   trap 'rm -rf "$staging"' EXIT
@@ -90,6 +92,8 @@ verify_packages() (
   xcrun simctl bootstatus "$id" -b
   for app in "$staging"/*.app; do
     bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+    executable=$(plutil -extract CFBundleExecutable raw "$app/Info.plist")
+    xcrun lipo "$app/$executable" -verify_arch arm64
     xcrun simctl install "$id" "$app"
     xcrun simctl launch --terminate-running-process "$id" "$bundle"
   done
